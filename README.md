@@ -95,7 +95,7 @@ Los diagramas de secuencia, el modelo de datos, los ciclos de vida del reclamo y
 4. **La cola de envíos es la propia tabla de reclamos.** El worker toma pendientes con `FOR UPDATE SKIP LOCKED` y les pone un "arriendo": si el proceso muere a mitad de una llamada, al vencer el arriendo el reclamo vuelve a la cola. No hace falta un broker.
 
 5. **Cómo se trata al proveedor** (detalle en [Proveedor](#proveedor-qué-se-descubrió-y-cómo-se-maneja)):
-   - un único punto de salida que espacia los envíos a **18 por segundo** (configurable), por debajo de su límite; un `429` añade una pausa;
+   - un único punto de salida con **ritmo adaptativo (AIMD)**: arranca en 18 envíos por segundo (configurable, por debajo de su límite de ~20), baja a ×0,7 ante cada `429` y sube +1/s por cada segundo sin `429`, sin pasar del techo; respeta `Retry-After` si llega. Ver [Ritmo adaptativo](#ritmo-adaptativo-aimd);
    - se decide **solo por el `status` del cuerpo**: un `200` puede traer `REJECTED` y un `409` trae el estado ya registrado;
    - `429`, `503`, timeouts, errores de conexión y respuestas inesperadas son **fallas técnicas**: el reclamo **sigue `PENDING`, conserva su cupo y se reintenta sin tope**, con espera exponencial con azar hasta 60 s, siempre con **el mismo `claim_ref`** (el `claim_id`);
    - timeout de 10 s por llamada; en el reintento siguiente se consulta primero con **GET** (que no gasta cupo del limitador): si el proveedor ya lo registró se toma ese resultado, y si responde `404` se reenvía el POST;
@@ -104,6 +104,21 @@ Los diagramas de secuencia, el modelo de datos, los ciclos de vida del reclamo y
 6. **La cuarentena es un estado del cupo, no del reclamo.** Un rechazo deja el reclamo en `FAILED` y el cupo en `QUARANTINE` con la hora en que vence (se guarda en la base de datos, así que sobrevive a un reinicio). Un proceso interno revisa cada segundo: si la promoción sigue abierta, el cupo pasa al reclamo en espera **más antiguo**, que queda `PENDING` (marcado como reasignado) y se confirma con su propio `claim_ref`; si nadie espera o la promoción ya cerró, el cupo queda libre. Un cupo en cuarentena **cuenta como ocupado**: siempre `libres + apartados + entregados + en cuarentena = N`.
 
 7. **Cierre de vigencia.** Al llegar `ends_at` se dejan de aceptar reclamos (`409`), los que siguen en espera pasan a `FAILED` (`EXPIRED`), los pendientes se siguen confirmando y los cupos en cuarentena ya no se reasignan.
+
+### Ritmo adaptativo (AIMD)
+
+El límite del proveedor (~20 envíos por segundo) es **global**: lo comparten todos sus clientes, y también varias réplicas de este backend. Un ritmo fijo no sabe si otro está consumiendo ese cupo. Por eso el worker usa AIMD (aumento aditivo, reducción multiplicativa), el mismo principio que usa TCP para no saturar la red:
+
+```
+ritmo = 18 (techo configurable)
+cada segundo sin 429:  ritmo = min(18, ritmo + 1)
+ante un 429:           ritmo = max(1, ritmo × 0,7)   (como mucho una vez por segundo)
+si llega Retry-After:  no se envía nada hasta entonces
+```
+
+Comprobado contra el proveedor con **otro cliente consumiendo 8 envíos por segundo** del mismo límite: el backend bajó su ritmo (18 → 12,6 → 8,8 → 11,8 → 8,2 …, subiendo entre medias), resolvió 300 reclamos en unos 35 s sin ningún pendiente atascado, y el otro cliente solo recibió un 2,5 % de `429`. Las pruebas unitarias (`test/rate.test.ts`) cubren la lógica con un reloj simulado, incluida una simulación del limitador compartido.
+
+Con un proveedor real, el límite no se descubre saturándolo: se pide en el contrato y se confirma en su entorno de pruebas. El techo (`PROVIDER_MAX_RPS`) es ese límite acordado con margen, y AIMD se encarga de lo que no se controla.
 
 ### Capacidad
 
@@ -121,7 +136,7 @@ Probando el sandbox se encontró comportamiento **no documentado**. El diseño n
 | **`200` + `REJECTED`** (no documentado) | 8 | Igual que el `422`: se decide por el cuerpo, no por el código |
 | `409` + estado guardado | — | Es el resultado final: se aplica |
 | `503` | 5 | Falla técnica: sigue `PENDING`, se reintenta |
-| **`429`** (límite oculto de ~20/s, sin `Retry-After`) | — | Falla técnica: pausa de envíos y reintento |
+| **`429`** (límite oculto de ~20/s, sin `Retry-After`) | — | Falla técnica: el ritmo de envío baja (AIMD) y se reintenta |
 | Respuesta lenta de **~40 s** (no documentada) | 5 | Timeout a los 10 s y reconciliación con GET |
 | GET `404` | — | No hay registro: se reenvía el POST con el mismo `claim_ref` |
 
@@ -137,7 +152,10 @@ QUARANTINE_SECONDS=60 docker compose up --build    # cuarentena de 1 minuto
 |---|---|---|
 | `QUARANTINE_SECONDS` | `600` | **Duración de la cuarentena** de un cupo rechazado (10 minutos). En segundos para poder probarla rápido (por ejemplo, `5`) |
 | `PROVIDER_URL` | `http://provider:9000` | Dirección del proveedor |
-| `PROVIDER_MAX_RPS` | `18` | Máximo de envíos por segundo al proveedor (su límite real es ~20) |
+| `PROVIDER_MAX_RPS` | `18` | Techo del ritmo de envíos por segundo al proveedor (su límite real es ~20) |
+| `PROVIDER_MIN_RPS` | `1` | Piso del ritmo adaptativo |
+| `RATE_INCREASE_PER_SECOND` | `1` | Cuánto sube el ritmo por cada segundo sin `429` |
+| `RATE_DECREASE_FACTOR` | `0.7` | Por cuánto se multiplica el ritmo ante un `429` (como mucho una vez por segundo) |
 | `PROVIDER_TIMEOUT_MS` | `10000` | Timeout de cada llamada al proveedor |
 | `PROVIDER_MAX_IN_FLIGHT` | `200` | Máximo de llamadas al proveedor en curso a la vez |
 | `RETRY_BASE_BACKOFF_MS` | `1000` | Espera base entre reintentos |
@@ -157,7 +175,8 @@ PostgreSQL no publica su puerto: solo es accesible dentro de la red del compose,
 ```bash
 docker compose up -d --build
 npm install
-npm test          # test de concurrencia (requiere Node.js 22.18+ y el sistema levantado)
+npm test          # pruebas unitarias del ritmo adaptativo + test de concurrencia (Node.js 22.18+, sistema levantado)
+npm run test:unit # solo las unitarias (no necesitan el sistema)
 npm run load      # ejecución ligera de carga: 300 reclamos/s durante 2 min (RATE, DURATION, SLOTS)
 ```
 
@@ -204,7 +223,7 @@ Una primera ejecución dio **p99 = 1,6 s**: la posición en la lista de espera s
 - **Un reclamo reasignado lleva su propio `claim_ref`** (su `claim_id`): es otro reclamo, de otra persona.
 - **Si la vigencia dura menos que la cuarentena**, ninguna cuarentena termina a tiempo y los cupos rechazados no se reasignan (la promoción entrega menos de N). No se rechazan promociones cortas: el enunciado no lo prohíbe.
 - **Antes de `starts_at`** la promoción no acepta reclamos (`409`).
-- **Una sola réplica del backend.** El ritmo de envíos al proveedor se controla dentro del proceso; con varias réplicas habría que repartir `PROVIDER_MAX_RPS` entre ellas o coordinarlo en la base de datos.
+- **Varias réplicas.** Las garantías de cupos viven en PostgreSQL y valen con varias réplicas. El ritmo de envíos es de cada proceso, pero al ser adaptativo, varias réplicas que comparten el límite del proveedor bajan al recibir `429` y convergen a repartírselo; para un reparto exacto habría que coordinarlo en la base de datos.
 
 ## Pendiente
 
@@ -221,7 +240,8 @@ src/
   service.ts     reglas de negocio: reclamar, confirmar, cuarentena, cierre, reporte
   db.ts          esquema de PostgreSQL y función claim_slot
   provider.ts    cliente del proveedor: interpreta cada respuesta
-  workers.ts     worker de confirmaciones (ritmo, reintentos, circuit breaker) y procesos internos
+  workers.ts     worker de confirmaciones (reintentos, circuit breaker) y procesos internos
+  rate.ts        ritmo de envío adaptativo (AIMD)
   config.ts      variables de entorno
 test/            test de concurrencia
 scripts/         ejecución ligera de carga y exportación de OpenAPI

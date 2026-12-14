@@ -1,12 +1,12 @@
 // Configuración leída de variables de entorno. Los valores por defecto son los
 // que usa docker-compose.yml; ver la tabla del README.
 
-function int(name: string, fallback: number, min = 0): number {
+function int(name: string, fallback: number, min = 0, max = Number.POSITIVE_INFINITY): number {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return fallback;
   const value = Number(raw);
-  if (!Number.isFinite(value) || value < min) {
-    throw new Error(`${name} must be a number >= ${min}, got "${raw}"`);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`${name} must be a number between ${min} and ${max}, got "${raw}"`);
   }
   return value;
 }
@@ -23,8 +23,12 @@ export const config = {
   providerUrl: str('PROVIDER_URL', 'http://localhost:9000').replace(/\/+$/, ''),
   // Duración de la cuarentena de un cupo rechazado (el enunciado pide 10 minutos, configurable).
   quarantineSeconds: int('QUARANTINE_SECONDS', 600, 0),
-  // Ritmo máximo de POST al proveedor: por debajo de su límite oculto de ~20/s.
+  // Ritmo de POST al proveedor, adaptativo (AIMD): arranca y sube como mucho hasta
+  // PROVIDER_MAX_RPS (por debajo de su límite de ~20/s), baja ante cada 429.
   providerMaxRps: int('PROVIDER_MAX_RPS', 18, 1),
+  providerMinRps: int('PROVIDER_MIN_RPS', 1, 0.1),
+  rateIncreasePerSecond: int('RATE_INCREASE_PER_SECOND', 1, 0.1),
+  rateDecreaseFactor: int('RATE_DECREASE_FACTOR', 0.7, 0.1, 0.95),
   // Tiempo máximo de cada llamada al proveedor; al vencer se reconcilia con GET.
   providerTimeoutMs: int('PROVIDER_TIMEOUT_MS', 10_000, 100),
   // Máximo de llamadas al proveedor en vuelo a la vez.

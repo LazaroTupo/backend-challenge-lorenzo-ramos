@@ -20,7 +20,7 @@ flowchart LR
     U[Personas y negocio] -->|HTTP| API
     subgraph Node ["Un proceso Node.js"]
       API["API HTTP · Fastify<br/>valida, responde en ms, documenta en /docs"]
-      W["Worker de confirmaciones<br/>≤18 envíos/s · reintentos · circuit breaker"]
+      W["Worker de confirmaciones<br/>ritmo adaptativo ≤18/s · reintentos · circuit breaker"]
       S["Procesos internos (cada 1 s)<br/>cuarentenas · cierre de vigencia · alerta"]
     end
     API -->|"claim_slot: 1 transacción"| DB[("PostgreSQL<br/>estado + cola + garantías")]
@@ -35,7 +35,8 @@ flowchart LR
 | Reglas de negocio | `src/service.ts` | Reclamar, aplicar el resultado del proveedor, cuarentenas, cierre, reporte |
 | Esquema y `claim_slot` | `src/db.ts` | Tablas, índices y la función SQL que aparta el cupo |
 | Cliente del proveedor | `src/provider.ts` | Traduce cada respuesta del proveedor a "resultado final", "sin registro" o "falla técnica" |
-| Worker y procesos internos | `src/workers.ts` | Ritmo de envío, circuit breaker, reintentos, cuarentenas, cierre de vigencia |
+| Worker y procesos internos | `src/workers.ts` | Circuit breaker, reintentos, cuarentenas, cierre de vigencia |
+| Ritmo adaptativo | `src/rate.ts` | AIMD: sube +1/s sin `429`, baja ×0,7 con `429`, respeta `Retry-After` |
 
 Todo el estado vive en PostgreSQL: el proceso no guarda nada que no pueda reconstruir tras un reinicio.
 
@@ -170,7 +171,7 @@ sequenceDiagram
         P-->>W: 200 con status, o 404
         Note over W: Con status se aplica el resultado como abajo y no se envía POST.<br/>Con 404 no hay registro y se sigue con el POST.
     end
-    W->>W: Espera su turno en el ritmo de envío (máx. 18 por segundo)
+    W->>W: Espera su turno en el ritmo adaptativo (AIMD, techo 18 por segundo)
     W->>P: POST /v1/confirmations con claim_ref = claim_id
     alt status CONFIRMED (en un 200 o un 409)
         P-->>W: CONFIRMED
@@ -180,7 +181,7 @@ sequenceDiagram
         W->>DB: Reclamo FAILED (REJECTED) y cupo en QUARANTINE hasta ahora + QUARANTINE_SECONDS
     else 429
         P-->>W: too many requests
-        W->>W: Pausa de 1 s en el ritmo de envío
+        W->>W: AIMD baja el ritmo a ×0,7 (como mucho una vez por segundo)
         W->>DB: Sigue PENDING y se reprograma con espera creciente
     else 503, timeout de 10 s, error de conexión o respuesta inesperada
         P-->>W: falla técnica
@@ -261,6 +262,6 @@ sequenceDiagram
 
 ## 8. Límites conocidos
 
-- **Una sola réplica.** El ritmo de envíos al proveedor y el circuit breaker viven en memoria del proceso. Con varias réplicas habría que repartir `PROVIDER_MAX_RPS` entre ellas o coordinar el ritmo en la base de datos. Las garantías de cupos sí son válidas con varias réplicas, porque viven en PostgreSQL.
+- **Varias réplicas.** Las garantías de cupos viven en PostgreSQL y valen con varias réplicas. El ritmo de envíos y el circuit breaker son de cada proceso; al ser adaptativo (AIMD), varias réplicas que comparten el límite del proveedor convergen a repartírselo. Para un reparto exacto habría que coordinar el ritmo en la base de datos.
 - **Bloqueo por promoción.** Serializa los reclamos de una misma promoción. Medido: p99 de 39 ms a 300 reclamos por segundo. Para picos mucho mayores se podría repartir el bloqueo por grupos de cupos.
 - **Procesos internos por sondeo.** Revisan cada segundo: la cuarentena dura como mínimo lo configurado y como máximo un segundo más.

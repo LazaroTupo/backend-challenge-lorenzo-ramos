@@ -11,9 +11,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/concurrency.test.ts",
+    "test": "node --test test/rate.test.ts test/concurrency.test.ts",
     "load": "node scripts/load.ts",
-    "openapi": "npm run build && node scripts/export-openapi.mjs"
+    "openapi": "npm run build && node scripts/export-openapi.mjs",
+    "test:unit": "node --test test/rate.test.ts"
   },
   "dependencies": {
     "@fastify/swagger": "^9.10.0",

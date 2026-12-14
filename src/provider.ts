@@ -9,7 +9,7 @@
 export type ProviderOutcome =
   | { kind: 'final'; status: 'CONFIRMED' | 'REJECTED'; httpStatus: number }
   | { kind: 'not_found' }
-  | { kind: 'technical'; error: string; rateLimited: boolean };
+  | { kind: 'technical'; error: string; rateLimited: boolean; retryAfterMs?: number };
 
 export interface ConfirmationRequest {
   claim_ref: string;
@@ -39,6 +39,15 @@ function technical(err: unknown): ProviderOutcome {
   return { kind: 'technical', error, rateLimited: false };
 }
 
+/** `Retry-After` en segundos o como fecha HTTP. El sandbox no lo envía, pero un proveedor real puede. */
+export function retryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(header);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
+}
+
 export class ProviderClient {
   constructor(
     private readonly baseUrl: string,
@@ -62,6 +71,7 @@ export class ProviderClient {
         kind: 'technical',
         error: `http ${res.status}`,
         rateLimited: res.status === 429,
+        retryAfterMs: retryAfterMs(res.headers.get('retry-after')),
       };
     } catch (err) {
       return technical(err);

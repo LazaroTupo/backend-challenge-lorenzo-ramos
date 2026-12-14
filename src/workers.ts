@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from './config.js';
 import { ProviderClient, type ProviderOutcome } from './provider.js';
+import { AdaptiveRate } from './rate.js';
 import {
   applyConfirmed,
   applyRejected,
@@ -13,21 +14,6 @@ import {
 } from './service.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Espacia los POST para no superar `rps` por segundo; un 429 añade una pausa. */
-export class Pacer {
-  private nextAt = 0;
-  constructor(private readonly rps: number) {}
-  async take(): Promise<void> {
-    const now = Date.now();
-    const at = Math.max(now, this.nextAt);
-    this.nextAt = at + 1000 / this.rps;
-    if (at > now) await sleep(at - now);
-  }
-  penalize(ms: number): void {
-    this.nextAt = Math.max(this.nextAt, Date.now() + ms);
-  }
-}
 
 /** Circuit breaker simple: tras N fallas técnicas seguidas pausa los envíos y luego prueba con uno. */
 export class Breaker {
@@ -75,7 +61,12 @@ export function backoffMs(technicalFailures: number, baseMs: number, maxMs: numb
 
 export function startWorkers(config: Config, log: FastifyBaseLogger): () => Promise<void> {
   const provider = new ProviderClient(config.providerUrl, config.providerTimeoutMs);
-  const pacer = new Pacer(config.providerMaxRps);
+  const sendRate = new AdaptiveRate({
+    max: config.providerMaxRps,
+    min: config.providerMinRps,
+    increasePerSecond: config.rateIncreasePerSecond,
+    decreaseFactor: config.rateDecreaseFactor,
+  });
   const breaker = new Breaker(config.breakerThreshold, config.breakerCooldownSeconds * 1000);
   // El arriendo cubre un GET y un POST con su timeout, más margen.
   const leaseSeconds = Math.ceil((2 * config.providerTimeoutMs) / 1000) + 10;
@@ -94,7 +85,9 @@ export function startWorkers(config: Config, log: FastifyBaseLogger): () => Prom
     }
     if (outcome.kind === 'not_found') return; // no debería llegar aquí
     if (outcome.rateLimited) {
-      pacer.penalize(1_000);
+      if (sendRate.onRateLimited(outcome.retryAfterMs)) {
+        log.info({ sendRate: Number(sendRate.rate.toFixed(1)) }, 'provider 429: send rate lowered (AIMD)');
+      }
       breaker.neutral();
     } else if (breaker.failure()) log.warn('provider circuit breaker open: pausing sends');
     const delay = backoffMs(claim.technical_failures, config.retryBaseBackoffMs, config.retryMaxBackoffSeconds * 1000);
@@ -112,7 +105,8 @@ export function startWorkers(config: Config, log: FastifyBaseLogger): () => Prom
     }
     waitingForPacer++;
     try {
-      await pacer.take();
+      const wait = sendRate.reserve();
+      if (wait > 0) await sleep(wait);
     } finally {
       waitingForPacer--;
     }
@@ -130,7 +124,7 @@ export function startWorkers(config: Config, log: FastifyBaseLogger): () => Prom
         // No arrendar más de lo que el ritmo de envío puede despachar en ~1 s.
         const room = Math.min(
           config.providerMaxInFlight - inFlight,
-          config.providerMaxRps - waitingForPacer,
+          Math.ceil(sendRate.rate) - waitingForPacer,
         );
         const allowed = breaker.allowance(room);
         const batch = allowed > 0 ? await leaseDueClaims(allowed, leaseSeconds) : [];
@@ -144,7 +138,7 @@ export function startWorkers(config: Config, log: FastifyBaseLogger): () => Prom
             });
           pending.add(p);
         }
-        // Con lote lleno se vuelve enseguida; el Pacer marca el ritmo real.
+        // Con lote lleno se vuelve enseguida; el ritmo adaptativo marca el ritmo real.
         await sleep(batch.length >= allowed && allowed > 0 ? 50 : 250);
       } catch (err) {
         log.error({ err }, 'dispatch loop error');
