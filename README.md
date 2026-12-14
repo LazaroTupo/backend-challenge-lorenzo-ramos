@@ -177,10 +177,12 @@ docker compose up -d --build
 npm install
 npm test          # pruebas unitarias del ritmo adaptativo + test de concurrencia (Node.js 22.18+, sistema levantado)
 npm run test:unit # solo las unitarias (no necesitan el sistema)
+QUARANTINE_SECONDS=5 docker compose up -d --build && npm run test:quarantine   # cuarentena y fallas del proveedor
 npm run load      # ejecución ligera de carga: 300 reclamos/s durante 2 min (RATE, DURATION, SLOTS)
 ```
 
 - **Test de concurrencia** (`test/concurrency.test.ts`): 800 personas y 40 reclamos repetidos de la misma persona, todos a la vez, contra 50 cupos. Comprueba que exactamente 50 apartan cupo, que el resto queda en espera, que los repetidos devuelven el mismo reclamo y que, mientras el worker confirma con el proveedor real, `libres + apartados + entregados + en cuarentena = 50` y nunca más.
+- **Test de la cuarentena y de las fallas del proveedor** (`test/quarantine.test.ts`): con la cuarentena en 5 s y el proveedor real en su configuración por defecto, 60 personas contra 30 cupos. Comprueba que cada cupo rechazado vuelve a repartirse al terminar su cuarentena, que los reasignados son exactamente los primeros de la fila (orden de llegada), que ningún reclamo queda `FAILED` por un `503`, un `429` o un timeout, y que al final los 30 cupos quedan entregados.
 - **Ejecución ligera de carga** (`scripts/load.ts`): ver resultados abajo.
 - **Comprobado a mano** contra el proveedor con su configuración por defecto: la cuarentena con `QUARANTINE_SECONDS=5` (8 rechazos de 40 reasignados a los primeros de la fila, por orden de llegada); un reinicio del backend a mitad de las confirmaciones (ningún reclamo perdido, todos llegaron a su resultado); el cierre de vigencia (los que esperaban pasan a `FAILED` `EXPIRED`, los pendientes siguen, los reclamos nuevos reciben `409`).
 
@@ -227,9 +229,7 @@ Una primera ejecución dio **p99 = 1,6 s**: la posición en la lista de espera s
 
 ## Pendiente
 
-- **Frontend mínimo** (opcional del reto): no se hizo.
-- **Test automatizado de la cuarentena y de las fallas del proveedor** con un simulador propio: se comprobó a mano (ver Pruebas).
-- **Métricas** (`/metrics`): hoy la visibilidad es el reporte y los logs.
+- **Frontend mínimo**: es opcional en el reto ("suman puntos, pero no restan si no se hacen") y no se hizo. Todo lo obligatorio está hecho.
 
 ## Estructura
 
@@ -243,7 +243,7 @@ src/
   workers.ts     worker de confirmaciones (reintentos, circuit breaker) y procesos internos
   rate.ts        ritmo de envío adaptativo (AIMD)
   config.ts      variables de entorno
-test/            test de concurrencia
+test/            pruebas: concurrencia, cuarentena y fallas del proveedor, ritmo adaptativo
 scripts/         ejecución ligera de carga y exportación de OpenAPI
 docs/            arquitectura (diagramas) y openapi.yaml
 ```
