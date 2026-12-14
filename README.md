@@ -29,6 +29,7 @@ Requisitos: Docker 24 o superior con Docker Compose.
 
 | Servicio | URL |
 |---|---|
+| Frontend mínimo (reclamar y ver cambiar el estado sin recargar) | http://localhost:3000/ |
 | API | http://localhost:3000 |
 | Swagger UI (con ejemplos) | http://localhost:3000/docs |
 | OpenAPI (JSON) | http://localhost:3000/openapi.json |
@@ -229,7 +230,7 @@ Una primera ejecución dio **p99 = 1,6 s**: la posición en la lista de espera s
 
 ## Pendiente
 
-- **Frontend mínimo**: es opcional en el reto ("suman puntos, pero no restan si no se hacen") y no se hizo. Todo lo obligatorio está hecho.
+Nada: todo lo obligatorio está hecho, y también los dos opcionales (el test de concurrencia y el frontend mínimo).
 
 ## Estructura
 
@@ -246,6 +247,7 @@ src/
 test/            pruebas: concurrencia, cuarentena y fallas del proveedor, ritmo adaptativo
 scripts/         ejecución ligera de carga y exportación de OpenAPI
 docs/            arquitectura (diagramas) y openapi.yaml
+public/          frontend mínimo: una página HTML sin build, servida por el backend en /
 ```
 
 ## Uso de IA

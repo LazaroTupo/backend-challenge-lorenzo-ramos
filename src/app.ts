@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -114,6 +115,10 @@ export async function buildApp(opts: { logLevel?: string } = {}): Promise<Fastif
   });
 
   app.get('/openapi.json', { schema: { hide: true } }, async () => app.swagger());
+
+  // Frontend mínimo (opcional del reto): una página estática sin build.
+  const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  app.get('/', { schema: { hide: true } }, async (_req, reply) => reply.type('text/html; charset=utf-8').send(indexHtml));
 
   app.post(
     '/v1/promotions',

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cupos limitados</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #5d6673; --line: #dde1e6;
+    --accent: #2563eb; --ok: #15803d; --wait: #b45309; --pend: #1d4ed8; --fail: #b91c1c; --quar: #7c3aed;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1216; --card: #171b21; --text: #e6e9ee; --muted: #9aa3ae; --line: #2a3038;
+      --accent: #60a5fa; --ok: #4ade80; --wait: #fbbf24; --pend: #93c5fd; --fail: #f87171; --quar: #c4b5fd; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  h2 { font-size: 15px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
+  input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--text); font: inherit; }
+  .row { display: flex; gap: 8px; } .row > * { flex: 1; }
+  button { margin-top: 12px; padding: 9px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .msg { min-height: 20px; font-size: 13px; color: var(--fail); margin-top: 8px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .claims { display: grid; gap: 8px; margin-top: 16px; }
+  .claim { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+  .claim .who { font-weight: 600; }
+  .claim .meta { grid-column: 1 / -1; font-size: 12px; color: var(--muted); font-family: ui-monospace, monospace; word-break: break-all; }
+  .badge { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; align-self: start; }
+  .PENDING { color: var(--pend); } .CONFIRMED { color: var(--ok); } .WAITING { color: var(--wait); } .FAILED { color: var(--fail); }
+  .history { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cupos limitados</h1>
+  <p class="sub">Reclama un cupo y mira cómo cambia su estado sin recargar. La respuesta llega al instante; la confirmación del proveedor, después.</p>
+
+  <div class="grid">
+    <section aria-labelledby="h-promo">
+      <h2 id="h-promo">1 · Promoción</h2>
+      <div class="row">
+        <div><label for="slots">Cupos</label><input id="slots" type="number" min="1" value="5"></div>
+        <div><label for="minutes">Vigencia (min)</label><input id="minutes" type="number" min="1" value="30"></div>
+      </div>
+      <button id="create">Crear promoción de prueba</button>
+      <label for="promo">ID de la promoción</label>
+      <input id="promo" placeholder="pega un promotion_id o crea una arriba" autocomplete="off">
+      <div class="msg" id="promo-msg" role="alert"></div>
+    </section>
+
+    <section aria-labelledby="h-claim">
+      <h2 id="h-claim">2 · Reclamar</h2>
+      <label for="user">Tu user_id</label>
+      <input id="user" autocomplete="off">
+      <button id="claim">Reclamar cupo</button>
+      <button id="crowd" class="secondary" title="Envía reclamos de varias personas a la vez">Simular 10 personas más</button>
+      <div class="msg" id="claim-msg" role="alert"></div>
+    </section>
+  </div>
+
+  <section aria-labelledby="h-report" style="margin-top:16px">
+    <h2 id="h-report">3 · Reporte en vivo</h2>
+    <div class="stats" aria-live="polite">
+      <div class="stat"><b id="r-confirmed">–</b><span>confirmados</span></div>
+      <div class="stat"><b id="r-pending">–</b><span>pendientes (reasignados: <i id="r-reassigned">–</i>)</span></div>
+      <div class="stat"><b id="r-waiting">–</b><span>en espera</span></div>
+      <div class="stat"><b id="r-failed">–</b><span>fallidos</span></div>
+      <div class="stat"><b id="r-quarantine">–</b><span>cupos en cuarentena</span></div>
+      <div class="stat"><b id="r-free">–</b><span>cupos libres de <i id="r-total">–</i></span></div>
+    </div>
+    <p class="note" id="r-note"></p>
+  </section>
+
+  <h2 style="margin-top:24px">Mis reclamos</h2>
+  <div class="claims" id="claims" aria-live="polite"><p class="empty">Todavía no hay reclamos.</p></div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const FINAL = new Set(['CONFIRMED', 'FAILED']);
+const LABEL = { PENDING: 'Pendiente', CONFIRMED: 'Confirmado', WAITING: 'En espera', FAILED: 'Fallido' };
+const tracked = new Map(); // claim_id -> { claim, history }
+
+$('user').value = 'u-' + Math.random().toString(36).slice(2, 7);
+
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+  return data;
+}
+
+$('create').onclick = async () => {
+  $('promo-msg').textContent = '';
+  try {
+    const ends = new Date(Date.now() + Number($('minutes').value) * 60000).toISOString();
+    const p = await api('POST', '/v1/promotions', { name: 'Promo de prueba', total_slots: Number($('slots').value), ends_at: ends });
+    $('promo').value = p.promotion_id;
+    refreshReport();
+  } catch (e) { $('promo-msg').textContent = e.message; }
+};
+
+async function claim(userId) {
+  const promo = $('promo').value.trim();
+  if (!promo) throw new Error('Primero crea o pega una promoción.');
+  const c = await api('POST', `/v1/promotions/${promo}/claims`, { user_id: userId });
+  track(c);
+  return c;
+}
+
+$('claim').onclick = async () => {
+  $('claim-msg').textContent = '';
+  try { await claim($('user').value.trim()); } catch (e) { $('claim-msg').textContent = e.message; }
+};
+
+$('crowd').onclick = async () => {
+  $('claim-msg').textContent = '';
+  try {
+    const base = Math.random().toString(36).slice(2, 6);
+    await Promise.all(Array.from({ length: 10 }, (_, i) => claim(`sim-${base}-${i + 1}`)));
+  } catch (e) { $('claim-msg').textContent = e.message; }
+};
+
+function track(c) {
+  const t = tracked.get(c.claim_id);
+  if (!t) tracked.set(c.claim_id, { claim: c, history: [[c.status, new Date()]] });
+  else {
+    if (t.claim.status !== c.status) t.history.push([c.status, new Date()]);
+    t.claim = c;
+  }
+  render();
+}
+
+function render() {
+  const box = $('claims');
+  if (!tracked.size) return;
+  box.innerHTML = '';
+  for (const { claim: c, history } of [...tracked.values()].reverse()) {
+    const el = document.createElement('div');
+    el.className = 'claim';
+    const extra = c.status === 'WAITING' && c.waiting_position ? ` · posición ${c.waiting_position} en la fila`
+      : c.status === 'FAILED' ? ` · ${c.failure_reason === 'EXPIRED' ? 'terminó la vigencia' : 'el proveedor lo rechazó'}`
+      : c.status === 'PENDING' ? ' · cupo apartado, esperando al proveedor' : '';
+    el.innerHTML = `<div class="who"></div><span class="badge ${c.status}">${LABEL[c.status]}</span>
+      <div class="history"></div><div class="meta"></div>`;
+    el.querySelector('.who').textContent = c.user_id + (c.reassigned ? ' · recibió un cupo liberado' : '') + extra;
+    el.querySelector('.history').textContent = history.map(([s, d]) => `${LABEL[s]} ${d.toLocaleTimeString()}`).join(' → ');
+    el.querySelector('.meta').textContent = c.claim_id;
+    box.appendChild(el);
+  }
+}
+
+async function pollClaims() {
+  const open = [...tracked.values()].filter((t) => !FINAL.has(t.claim.status));
+  await Promise.all(open.map(async (t) => {
+    try { track(await api('GET', `/v1/claims/${t.claim.claim_id}`)); } catch {}
+  }));
+}
+
+async function refreshReport() {
+  const promo = $('promo').value.trim();
+  if (!promo) return;
+  try {
+    const r = await api('GET', `/v1/promotions/${promo}/report`);
+    $('r-confirmed').textContent = r.claims.confirmed;
+    $('r-pending').textContent = r.claims.pending;
+    $('r-reassigned').textContent = r.claims.pending_reassigned;
+    $('r-waiting').textContent = r.claims.waiting;
+    $('r-failed').textContent = r.claims.failed;
+    $('r-quarantine').textContent = r.slots.in_quarantine;
+    $('r-free').textContent = r.slots.free;
+    $('r-total').textContent = r.slots.total;
+    const next = r.slots.next_quarantine_release_at;
+    $('r-note').textContent = `Promoción ${r.promotion.status === 'ACTIVE' ? 'activa' : r.promotion.status === 'CLOSED' ? 'cerrada' : 'programada'}` +
+      (next ? ` · próxima salida de cuarentena: ${new Date(next).toLocaleTimeString()}` : '');
+  } catch {}
+}
+
+setInterval(pollClaims, 1000);
+setInterval(refreshReport, 2000);
+</script>
+</body>
+</html>
