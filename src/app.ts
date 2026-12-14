@@ -93,6 +93,7 @@ export async function buildApp(opts: { logLevel?: string } = {}): Promise<Fastif
           'Reclamar responde al instante con el identificador y el estado (PENDING o WAITING); el resultado final ' +
           '(CONFIRMED o FAILED) llega después y se consulta con GET /v1/claims/{claim_id}.',
       },
+      servers: [{ url: 'http://localhost:3000', description: 'Local (docker compose up)' }],
       tags: [
         { name: 'promotions', description: 'Promociones y su reporte' },
         { name: 'claims', description: 'Reclamos de cupos' },

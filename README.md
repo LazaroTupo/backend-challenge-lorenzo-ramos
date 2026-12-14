@@ -62,7 +62,7 @@ curl -s localhost:3000/v1/promotions/<promotion_id>/report
 | `GET /v1/promotions/{promotion_id}/report` | Confirmados; pendientes (incluidos los reasignados tras una cuarentena y los que esperan por fallas técnicas del proveedor, con la antigüedad del más viejo); en espera; fallidos (rechazados o vencidos); cupos en cuarentena (y cuándo se libera el próximo); libres y total |
 | `GET /health/live`, `GET /health/ready` | Salud del proceso y de la base de datos |
 
-Todo está documentado con ejemplos en Swagger UI (`/docs`).
+Todo está documentado con ejemplos en Swagger UI (`/docs`) y en [`docs/openapi.yaml`](docs/openapi.yaml), que se genera desde los mismos esquemas que validan las peticiones (`npm run openapi`).
 
 ## Arquitectura
 
@@ -79,6 +79,8 @@ flowchart LR
     S --> DB
     W -- "POST / GET con el mismo claim_ref" --> P[Proveedor externo]
 ```
+
+Los diagramas de secuencia, el modelo de datos, los ciclos de vida del reclamo y del cupo, y cómo se consigue cada garantía están en [`docs/architecture.md`](docs/architecture.md).
 
 **Un proceso Node.js (TypeScript + Fastify) y PostgreSQL.** La API y los workers viven en el mismo proceso; todo el estado vive en PostgreSQL. Son pocas piezas para un equipo de 4 personas: no hay broker de mensajes ni Redis que operar.
 
@@ -222,7 +224,8 @@ src/
   workers.ts     worker de confirmaciones (ritmo, reintentos, circuit breaker) y procesos internos
   config.ts      variables de entorno
 test/            test de concurrencia
-scripts/         ejecución ligera de carga
+scripts/         ejecución ligera de carga y exportación de OpenAPI
+docs/            arquitectura (diagramas) y openapi.yaml
 ```
 
 ## Uso de IA

@@ -1,0 +1,544 @@
+openapi: 3.0.3
+info:
+  title: Cupos limitados API
+  version: 1.0.0
+  description: Reclamo de cupos limitados con confirmación asíncrona ante un
+    proveedor externo lento y poco fiable. Reclamar responde al instante con el
+    identificador y el estado (PENDING o WAITING); el resultado final (CONFIRMED
+    o FAILED) llega después y se consulta con GET /v1/claims/{claim_id}.
+components:
+  schemas: {}
+paths:
+  /v1/promotions:
+    post:
+      summary: Crear una promoción con N cupos y una ventana de vigencia
+      tags:
+        - promotions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - total_slots
+                - ends_at
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                total_slots:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                starts_at:
+                  type: string
+                  format: date-time
+                  description: Opcional; por defecto, ahora
+                ends_at:
+                  type: string
+                  format: date-time
+              example:
+                name: Promo de verano
+                total_slots: 500
+                ends_at: 2026-12-14T17:00:00Z
+      responses:
+        "201":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  promotion_id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  total_slots:
+                    type: integer
+                  starts_at:
+                    type: string
+                    format: date-time
+                  ends_at:
+                    type: string
+                    format: date-time
+                  status:
+                    type: string
+                    enum:
+                      - SCHEDULED
+                      - ACTIVE
+                      - CLOSED
+                  created_at:
+                    type: string
+                    format: date-time
+                example:
+                  promotion_id: 3f0c9a52-6f43-4b8e-9c1e-2a7d5b8e4c10
+                  name: Promo de verano
+                  total_slots: 500
+                  starts_at: 2026-12-14T15:00:00.000Z
+                  ends_at: 2026-12-14T17:00:00.000Z
+                  status: ACTIVE
+                  created_at: 2026-12-14T14:59:00.000Z
+        "400":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: NOT_FOUND
+                  message: promotion not found
+  /v1/promotions/{promotion_id}/claims:
+    post:
+      summary: Reclamar un cupo (uno por persona y promoción)
+      tags:
+        - claims
+      description: "Responde en menos de 1 s, sin esperar al proveedor. 202: reclamo
+        nuevo, PENDING (cupo apartado) o WAITING (lista de espera). 200: la
+        persona ya había reclamado; se devuelve su reclamo existente en el
+        estado que tenga (idempotente: un doble clic no crea un segundo
+        reclamo)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - user_id
+              additionalProperties: false
+              properties:
+                user_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+              example:
+                user_id: u-123
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          in: path
+          name: promotion_id
+          required: true
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  claim_id:
+                    type: string
+                    format: uuid
+                    description: Identificador del reclamo; también es el claim_ref enviado al
+                      proveedor
+                  promotion_id:
+                    type: string
+                    format: uuid
+                  user_id:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - PENDING
+                      - CONFIRMED
+                      - WAITING
+                      - FAILED
+                    description: "PENDING: tiene un cupo apartado y espera la confirmación del
+                      proveedor. WAITING: en lista de espera. CONFIRMED y FAILED
+                      son finales."
+                  failure_reason:
+                    type: string
+                    enum:
+                      - REJECTED
+                      - EXPIRED
+                      - null
+                    description: "REJECTED: el proveedor lo rechazó. EXPIRED: terminó la vigencia
+                      estando en espera."
+                    nullable: true
+                  reassigned:
+                    type: boolean
+                    description: true si recibió un cupo liberado tras una cuarentena
+                  waiting_position:
+                    type: integer
+                    description: Posición en la lista de espera (1 = el siguiente), solo si está
+                      WAITING
+                    nullable: true
+                  created_at:
+                    type: string
+                    format: date-time
+                  updated_at:
+                    type: string
+                    format: date-time
+                example:
+                  claim_id: 9b2e4f1a-0c7d-4e8b-a1f3-5d6c7b8a9e01
+                  promotion_id: 3f0c9a52-6f43-4b8e-9c1e-2a7d5b8e4c10
+                  user_id: u-123
+                  status: PENDING
+                  failure_reason: null
+                  reassigned: false
+                  waiting_position: null
+                  created_at: 2026-12-14T15:00:01.120Z
+                  updated_at: 2026-12-14T15:00:01.120Z
+        "202":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  claim_id:
+                    type: string
+                    format: uuid
+                    description: Identificador del reclamo; también es el claim_ref enviado al
+                      proveedor
+                  promotion_id:
+                    type: string
+                    format: uuid
+                  user_id:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - PENDING
+                      - CONFIRMED
+                      - WAITING
+                      - FAILED
+                    description: "PENDING: tiene un cupo apartado y espera la confirmación del
+                      proveedor. WAITING: en lista de espera. CONFIRMED y FAILED
+                      son finales."
+                  failure_reason:
+                    type: string
+                    enum:
+                      - REJECTED
+                      - EXPIRED
+                      - null
+                    description: "REJECTED: el proveedor lo rechazó. EXPIRED: terminó la vigencia
+                      estando en espera."
+                    nullable: true
+                  reassigned:
+                    type: boolean
+                    description: true si recibió un cupo liberado tras una cuarentena
+                  waiting_position:
+                    type: integer
+                    description: Posición en la lista de espera (1 = el siguiente), solo si está
+                      WAITING
+                    nullable: true
+                  created_at:
+                    type: string
+                    format: date-time
+                  updated_at:
+                    type: string
+                    format: date-time
+                example:
+                  claim_id: 9b2e4f1a-0c7d-4e8b-a1f3-5d6c7b8a9e01
+                  promotion_id: 3f0c9a52-6f43-4b8e-9c1e-2a7d5b8e4c10
+                  user_id: u-123
+                  status: PENDING
+                  failure_reason: null
+                  reassigned: false
+                  waiting_position: null
+                  created_at: 2026-12-14T15:00:01.120Z
+                  updated_at: 2026-12-14T15:00:01.120Z
+        "400":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: NOT_FOUND
+                  message: promotion not found
+        "404":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: NOT_FOUND
+                  message: promotion not found
+        "409":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: NOT_FOUND
+                  message: promotion not found
+  /v1/claims/{claim_id}:
+    get:
+      summary: Consultar el estado de un reclamo
+      tags:
+        - claims
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          in: path
+          name: claim_id
+          required: true
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  claim_id:
+                    type: string
+                    format: uuid
+                    description: Identificador del reclamo; también es el claim_ref enviado al
+                      proveedor
+                  promotion_id:
+                    type: string
+                    format: uuid
+                  user_id:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - PENDING
+                      - CONFIRMED
+                      - WAITING
+                      - FAILED
+                    description: "PENDING: tiene un cupo apartado y espera la confirmación del
+                      proveedor. WAITING: en lista de espera. CONFIRMED y FAILED
+                      son finales."
+                  failure_reason:
+                    type: string
+                    enum:
+                      - REJECTED
+                      - EXPIRED
+                      - null
+                    description: "REJECTED: el proveedor lo rechazó. EXPIRED: terminó la vigencia
+                      estando en espera."
+                    nullable: true
+                  reassigned:
+                    type: boolean
+                    description: true si recibió un cupo liberado tras una cuarentena
+                  waiting_position:
+                    type: integer
+                    description: Posición en la lista de espera (1 = el siguiente), solo si está
+                      WAITING
+                    nullable: true
+                  created_at:
+                    type: string
+                    format: date-time
+                  updated_at:
+                    type: string
+                    format: date-time
+                example:
+                  claim_id: 9b2e4f1a-0c7d-4e8b-a1f3-5d6c7b8a9e01
+                  promotion_id: 3f0c9a52-6f43-4b8e-9c1e-2a7d5b8e4c10
+                  user_id: u-123
+                  status: PENDING
+                  failure_reason: null
+                  reassigned: false
+                  waiting_position: null
+                  created_at: 2026-12-14T15:00:01.120Z
+                  updated_at: 2026-12-14T15:00:01.120Z
+        "404":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: NOT_FOUND
+                  message: promotion not found
+  /v1/promotions/{promotion_id}/report:
+    get:
+      summary: Reporte de la promoción
+      tags:
+        - promotions
+      description: "Confirmados, pendientes (incluidos los reasignados tras una
+        cuarentena y los que esperan por fallas técnicas del proveedor), en
+        espera, fallidos y cupos en cuarentena. Siempre: free + reserved +
+        delivered + in_quarantine = total."
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          in: path
+          name: promotion_id
+          required: true
+      responses:
+        "200":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  promotion:
+                    type: object
+                    properties:
+                      promotion_id:
+                        type: string
+                        format: uuid
+                      name:
+                        type: string
+                      total_slots:
+                        type: integer
+                      starts_at:
+                        type: string
+                        format: date-time
+                      ends_at:
+                        type: string
+                        format: date-time
+                      status:
+                        type: string
+                        enum:
+                          - SCHEDULED
+                          - ACTIVE
+                          - CLOSED
+                      created_at:
+                        type: string
+                        format: date-time
+                    example:
+                      promotion_id: 3f0c9a52-6f43-4b8e-9c1e-2a7d5b8e4c10
+                      name: Promo de verano
+                      total_slots: 500
+                      starts_at: 2026-12-14T15:00:00.000Z
+                      ends_at: 2026-12-14T17:00:00.000Z
+                      status: ACTIVE
+                      created_at: 2026-12-14T14:59:00.000Z
+                  claims:
+                    type: object
+                    properties:
+                      confirmed:
+                        type: integer
+                      pending:
+                        type: integer
+                      pending_reassigned:
+                        type: integer
+                      pending_with_provider_failures:
+                        type: integer
+                      oldest_pending_seconds:
+                        type: integer
+                        nullable: true
+                      waiting:
+                        type: integer
+                      failed:
+                        type: integer
+                      failed_rejected:
+                        type: integer
+                      failed_expired:
+                        type: integer
+                  slots:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      free:
+                        type: integer
+                      reserved:
+                        type: integer
+                      delivered:
+                        type: integer
+                      in_quarantine:
+                        type: integer
+                      next_quarantine_release_at:
+                        type: string
+                        format: date-time
+                        nullable: true
+                example:
+                  promotion:
+                    promotion_id: 3f0c9a52-6f43-4b8e-9c1e-2a7d5b8e4c10
+                    name: Promo de verano
+                    total_slots: 500
+                    starts_at: 2026-12-14T15:00:00.000Z
+                    ends_at: 2026-12-14T17:00:00.000Z
+                    status: ACTIVE
+                    created_at: 2026-12-14T14:59:00.000Z
+                  claims:
+                    confirmed: 380
+                    pending: 25
+                    pending_reassigned: 12
+                    pending_with_provider_failures: 3
+                    oldest_pending_seconds: 14
+                    waiting: 2100
+                    failed: 107
+                    failed_rejected: 107
+                    failed_expired: 0
+                  slots:
+                    total: 500
+                    free: 0
+                    reserved: 25
+                    delivered: 380
+                    in_quarantine: 95
+                    next_quarantine_release_at: 2026-12-14T15:10:05.000Z
+        "404":
+          description: Default Response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: NOT_FOUND
+                  message: promotion not found
+  /health/live:
+    get:
+      summary: El proceso está vivo
+      tags:
+        - health
+      responses:
+        "200":
+          description: Default Response
+  /health/ready:
+    get:
+      summary: "Puede atender: la base de datos responde"
+      tags:
+        - health
+      responses:
+        "200":
+          description: Default Response
+servers:
+  - url: http://localhost:3000
+    description: Local (docker compose up)
+tags:
+  - name: promotions
+    description: Promociones y su reporte
+  - name: claims
+    description: Reclamos de cupos
+  - name: health
+    description: Salud del servicio
