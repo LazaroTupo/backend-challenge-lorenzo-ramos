@@ -1,0 +1,28 @@
+{
+  "name": "svc-cupos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend de cupos limitados con confirmación asíncrona ante un proveedor lento y poco fiable",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/concurrency.test.ts",
+    "load": "node scripts/load.ts"
+  },
+  "dependencies": {
+    "@fastify/swagger": "^9.10.0",
+    "@fastify/swagger-ui": "^6.1.5",
+    "fastify": "^5.12.9",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.0.2"
+  }
+}
