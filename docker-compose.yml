@@ -1,0 +1,58 @@
+# Sistema completo: este backend, su base de datos y el proveedor externo.
+# Requisito previo, una sola vez: cargar la imagen del proveedor (ver README).
+# Los valores por defecto de cada variable van aquí (${VAR:-valor}); no hay .env.
+services:
+  # Proveedor de confirmaciones: copiado tal cual de su docker-compose.yml, sin cambios.
+  provider:
+    image: cupos-provider:1.0
+    ports:
+      - "9000:9000"
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # Base de datos: la única fuente de verdad. Solo es accesible dentro de la red del
+  # compose (no publica puerto), por eso usa autenticación "trust" y no hay contraseña.
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: cupos
+      POSTGRES_DB: cupos
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cupos -d cupos"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: .
+    ports:
+      - "${API_PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://cupos@postgres:5432/cupos}
+      PROVIDER_URL: ${PROVIDER_URL:-http://provider:9000}
+      QUARANTINE_SECONDS: ${QUARANTINE_SECONDS:-600}
+      PROVIDER_MAX_RPS: ${PROVIDER_MAX_RPS:-18}
+      PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-10000}
+      PROVIDER_MAX_IN_FLIGHT: ${PROVIDER_MAX_IN_FLIGHT:-200}
+      RETRY_BASE_BACKOFF_MS: ${RETRY_BASE_BACKOFF_MS:-1000}
+      RETRY_MAX_BACKOFF_SECONDS: ${RETRY_MAX_BACKOFF_SECONDS:-60}
+      BREAKER_THRESHOLD: ${BREAKER_THRESHOLD:-10}
+      BREAKER_COOLDOWN_SECONDS: ${BREAKER_COOLDOWN_SECONDS:-15}
+      PENDING_ALERT_AFTER_SECONDS: ${PENDING_ALERT_AFTER_SECONDS:-900}
+      DB_POOL_MAX: ${DB_POOL_MAX:-20}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      provider:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  pgdata:
